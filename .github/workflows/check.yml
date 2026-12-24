@@ -6,9 +6,7 @@ on:
   pull_request:
 
 jobs:
-  # The whole point of this repository: a generated file that somebody edited
-  # by hand is a divergence, and a divergence here is the thing six systems
-  # have been paying for. So we regenerate and refuse any difference.
+  # Regenerate all targets from schemas/ and fail on any hand-edited divergence.
   generated-matches-schema:
     runs-on: ubuntu-latest
     steps:
@@ -26,5 +24,34 @@ jobs:
             echo "::error::A generated file does not match the schema it came from."
             echo "Change the schema in schemas/ and run ./generate.sh — never edit generated/."
             git --no-pager diff --stat
+            exit 1
+          fi
+
+  validate-schemas-and-packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate JSON schemas, $ref targets, and generated target parity
+        run: python3 scripts/validate_schemas.py
+
+      - name: Verify Python package installs and imports cleanly
+        run: |
+          pip install --no-cache-dir .
+          python3 -c "import leaf; assert len(leaf.__all__) >= 59, len(leaf.__all__)"
+
+      - name: Type-check generated TypeScript entry point
+        run: npx --yes -p typescript tsc --noEmit --strict --skipLibCheck generated/typescript/index.ts
+
+      - name: Verify no build artifacts are committed
+        run: |
+          if [ -d build ] || ls *.egg-info >/dev/null 2>&1; then
+            echo "::error::Build artifacts (build/ or *.egg-info/) must not be committed."
             exit 1
           fi

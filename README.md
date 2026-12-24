@@ -1,106 +1,44 @@
 # leaf
 
-**The shape of the data, not the data.** Each system keeps its own database;
-only the shape is shared.
+Shared JSON Schema definitions and generated data types for the `me-inn` ecosystem. Each service keeps its own database; only the data contract is shared.
 
-## Why it exists
+## Overview
 
-When several systems exchange data, whoever consumes it ends up redeclaring
-the structure on their own side — and every redeclaration can drift on its
-own. N systems talking pairwise produce N×(N−1)/2 translations of the same
-thing.
+When multiple services exchange records, redeclaring payload types independently across repositories causes drift. `pkg-leaf` defines each contract once under `schemas/` and generates language-specific types for Dart, Rust, TypeScript, and Python.
 
-Here the shape is declared once. The data stays where it is.
+## Repository Layout
 
-## How it works
+- `schemas/*.v1.json`: Hand-authored JSON Schema definitions (60 files, including `common.v1.json` for shared `TaxIdentifier`, `ContactPoint`, and `LocalIds` definitions).
+- `generated/dart/`: Generated Dart models.
+- `generated/rust/`: Generated Rust structs (`serde`, `Debug`, `Clone`).
+- `generated/typescript/`: Generated TypeScript types and barrel export (`index.ts`).
+- `generated/python/`: Generated Python dataclasses and package export (`__init__.py`).
+- `generate.sh`: Regenerates all targets from `schemas/*.v1.json` using `quicktype@23`.
+- `scripts/validate_schemas.py`: Validates JSON syntax, required metadata, `$ref` resolution, and generated-file parity.
 
-One file, written by hand, once:
+## Generating Types
 
-```
-schemas/common.v1.json          TaxIdentifier, ContactPoint, LocalIds
-schemas/organization.v1.json    an organisation
-schemas/person.v1.json          a person
-schemas/membership.v1.json      person ↔ organisation
-schemas/participation.v1.json   organisation ↔ context
-schemas/testimony.v1.json       what one person wrote about another
-schemas/request.v1.json         somebody asking somebody for a time
-schemas/authorization.v1.json   software acting for a person, and until when
-schemas/notice.v1.json          a link somebody put out, and one line about it
-```
-
-And each language's types are generated from it:
-
-```
-generated/dart/
-generated/rust/
-generated/typescript/
-generated/python/
-```
+Never edit files under `generated/` manually. Modify the schema in `schemas/` and run:
 
 ```bash
 ./generate.sh
+python3 scripts/validate_schemas.py
 ```
 
-**Nobody writes those classes.** They are generated, checked in so a consumer
-can read them without running anything, and CI regenerates and compares:
-**editing one by hand breaks the build.** Not an agreement between people — an
-impossibility.
+CI (`.github/workflows/check.yml`) regenerates every target and fails if `git diff` is non-empty, validates all `$ref` pointers, installs and imports the Python `leaf` package, and type-checks `generated/typescript/index.ts`.
 
-## Edges, not columns
+## Design Conventions
 
-An organisation's role — sponsor of an event, seller in a split, publisher of
-a title — is not an attribute of the organisation. They are different
-relationships, and as a column each new context would add another set of
-values to a field that was never an attribute of the thing it sat on. That is
-why `membership` and `participation` exist as edges.
+- **Edges as separate schemas**: Relationships such as `membership` (person and organization) and `participation` (organization and context) are modeled as dedicated schemas rather than columns on `organization` or `person`.
+- **Identity keys**: Actors are identified across systems by their Ed25519 wallet public key; `localIds` maps system-specific identifiers when no key exists yet.
+- **Validation rules live outside generated types**: Generated types represent structure only. Domain invariants (such as rejecting blank names) belong in hand-written domain constructors or validators alongside the generated types.
+- **No authentication secrets in shared schemas**: `person.v1.json` excludes password hashes, reset tokens, and auth provider credentials.
+- **Event payload casing**: General schemas use `camelCase`. Event schemas (`creative-event` and its payload schemas) use `snake_case` to match the signed Liquid event envelope fields (`event_id`, `occurred_at`, `event_type`, `owner_unit_ref`).
+- **Schema versioning**: Breaking changes add a new versioned file (for example, `organization.v2.json`) alongside `v1` rather than mutating existing `v1` schemas. Note that `generate.sh` currently processes `schemas/*.v1.json` only.
 
-## The key
+## Installation
 
-An actor **is** its wallet key (ed25519). It is the only identifier that means
-the same thing in every system holding a record about it. Until there is a
-key, `localIds` says what each system calls it.
-
-## Rules are not generated
-
-A generator produces the type, never the invariant. Refusing an empty name in
-a constructor does not come out of a schema.
-
-So the pattern is **generated type, rule written by hand beside it** — never
-inside. The generated file is untouchable.
-
-## Secrets do not travel
-
-`person` carries no password hash, no reset token, no auth provider.
-Authentication secrets belong to whoever authenticates: a shared shape is read
-by many systems, and a secret inside it would be a secret in all of them.
-
-## Events follow the wire
-
-Every shape here is camelCase except the event ones — `creative-event` and the
-fifteen payloads it names. Those are snake_case, because they travel inside a
-Liquid envelope whose own fields (`event_id`, `occurred_at`, `event_type`,
-`owner_unit_ref`) are snake_case and pinned byte-exact by signed golden
-vectors. A schema that renamed the keys would describe traffic that does not
-exist, and the systems already reading that traffic would have to change for
-nothing. The shape follows the wire, not the other way round.
-
-That is why `ragSource` in `common.v1` is not shared with
-`rag-result-ready`: same fields, different serialisation, so the event writes
-its own.
-
-## Versioning
-
-A new schema never edits an old one: `organization.v2.json` is born beside
-`organization.v1.json`. Old data stays readable, and nothing in production
-breaks because somebody added a field.
-
-**`generate.sh` only reads `schemas/*.v1.json`.** A `v2` written today produces
-no types in any language and cannot be imported by anybody — making the
-generator version-aware, and deciding how two versions of one concept appear
-in the entry points, is work that has not been done. Until it is, there is one
-version of everything.
-
-## Using it
+### TypeScript (`@me-inn/leaf`)
 
 ```bash
 npm install github:me-inn/pkg-leaf
@@ -110,6 +48,8 @@ npm install github:me-inn/pkg-leaf
 import type { Organization, Person } from '@me-inn/leaf';
 ```
 
+### Python (`me-inn-leaf`)
+
 ```bash
 pip install git+https://github.com/me-inn/pkg-leaf
 ```
@@ -118,13 +58,10 @@ pip install git+https://github.com/me-inn/pkg-leaf
 from leaf import Notice
 ```
 
-The Python package is `generated/python` under the name `leaf`; `generate.sh`
-writes its `__init__` the same way it writes the TypeScript entry point.
-
 ## Branches
 
-`main` is the project. `docs` is where documents live.
+`main` holds the schemas and generated outputs. `docs` holds supplementary documents.
 
-## Licence
+## License
 
 MIT. See `LICENSE`.
