@@ -51,7 +51,8 @@ jobs:
 
       - name: Verify no build artifacts are committed
         run: |
-          if [ -d build ] || ls *.egg-info >/dev/null 2>&1; then
+          if [ -n "$(git ls-files build '*.egg-info')" ]; then
             echo "::error::Build artifacts (build/ or *.egg-info/) must not be committed."
+            git ls-files build '*.egg-info'
             exit 1
           fi
